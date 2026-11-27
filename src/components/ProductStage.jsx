@@ -2,23 +2,23 @@ import { useEffect, useRef, useState } from 'react'
 import { animate, motion, useMotionValue, useMotionValueEvent, useTransform } from 'framer-motion'
 import ProductSVG from './ProductSVG.jsx'
 import ProductPhoto from './ProductPhoto.jsx'
-import { FINISHES } from '../data/finishes.js'
 
 export const ANGLES = [
-  { key: 'front', short: '0° Front', label: '0° Front', rx: 0, ry: 0, zoom: 1, origin: '50% 50%' },
-  { key: 'side', short: '90° Side', label: '90° Profile', rx: -6, ry: 90, zoom: 1.04, origin: '50% 50%' },
-  { key: 'back', short: '180° Back', label: '180° Rear', rx: 0, ry: 180, zoom: 1, origin: '50% 50%' },
-  { key: 'iso', short: '3/4 Iso', label: '3/4 Isometric', rx: -18, ry: 38, zoom: 1.05, origin: '50% 50%' },
-  { key: 'macro', short: 'Macro', label: 'Finish Macro', rx: -5, ry: 18, zoom: 2.1, origin: '50% 35%' },
+  { key: 'front', short: 'Front', label: 'Front Elevation', rx: 0, ry: 0, zoom: 1, origin: '50% 50%' },
+  { key: 'left', short: 'Left 3/4', label: 'Left 3/4 View', rx: -8, ry: -28, zoom: 1.04, origin: '50% 50%' },
+  { key: 'right', short: 'Right 3/4', label: 'Right 3/4 View', rx: -8, ry: 28, zoom: 1.04, origin: '50% 50%' },
+  { key: 'iso', short: 'Top Iso', label: 'Architectural Iso', rx: -18, ry: 22, zoom: 1.05, origin: '50% 50%' },
+  { key: 'macro', short: 'Macro', label: 'Finish Detail', rx: -4, ry: 14, zoom: 2.1, origin: '50% 35%' },
 ]
 
-// 32 tightly-packed volumetric slices create a continuous solid 3D body at every 360° angle
-const LAYERS = 32
-const TOTAL_THICKNESS = 28 // px solid depth
+// Smooth micro-extrusion without any artificial spine sticking out
+const LAYERS = 14
+const TOTAL_DEPTH = 14
 
 export default function ProductStage({ product, finish, angleKey, onAngle }) {
+  // virtualAngle tracks full 0–360° turntable rotation
+  const virtualAngle = useMotionValue(0)
   const rx = useMotionValue(0)
-  const ry = useMotionValue(0)
   const zoom = useMotionValue(1)
 
   const [origin, setOrigin] = useState('50% 50%')
@@ -31,14 +31,32 @@ export default function ProductStage({ product, finish, angleKey, onAngle }) {
   const last = useRef({ x: 0, y: 0 })
   const spin = useRef(null)
 
-  // Live 0°–359° turntable angle readout
-  useMotionValueEvent(ry, 'change', (latest) => {
+  // Convert continuous 360° turntable angle into natural 3D perspective yaw (-34° to +34°)
+  // so the fixture never collapses into a paper-thin 90° cardboard slice
+  const visualRy = useTransform(virtualAngle, (deg) => {
+    const rad = (deg * Math.PI) / 180
+    return Math.sin(rad) * 34
+  })
+
+  // Subtle horizontal parallax shift as the turntable rotates 360°
+  const parallaxX = useTransform(virtualAngle, (deg) => {
+    const rad = (deg * Math.PI) / 180
+    return Math.sin(rad) * 14
+  })
+
+  // Dynamic studio specular sheen moving across the metallic/ceramic finish during 360° rotation
+  const sheenX = useTransform(virtualAngle, (deg) => {
+    const rad = (deg * Math.PI) / 180
+    return `${50 + Math.sin(rad) * 38}%`
+  })
+
+  // Sync floor turntable ring with full 360° rotation
+  const floorSpin = useTransform(virtualAngle, (v) => `rotateX(76deg) rotateZ(${-v}deg)`)
+
+  useMotionValueEvent(virtualAngle, 'change', (latest) => {
     const normalized = (((Math.round(latest) % 360) + 360) % 360)
     setDegDisplay(normalized)
   })
-
-  // Sync turntable floor ring rotation with product yaw
-  const floorSpin = useTransform(ry, (v) => `rotateX(76deg) rotateZ(${-v}deg)`)
 
   useEffect(() => {
     setShowPhoto(false)
@@ -52,11 +70,13 @@ export default function ProductStage({ product, finish, angleKey, onAngle }) {
     setSpinning(false)
     setOrigin(a.origin)
     setZoomLevel(a.zoom)
-    const t = { type: 'spring', stiffness: 125, damping: 22 }
+    const t = { type: 'spring', stiffness: 130, damping: 22 }
     animate(rx, a.rx, t)
-    animate(ry, a.ry, t)
+    // Map preset angle back to corresponding virtualAngle
+    const targetVirtual = Math.asin(Math.max(-1, Math.min(1, a.ry / 34))) * (180 / Math.PI)
+    animate(virtualAngle, targetVirtual, t)
     animate(zoom, a.zoom, t)
-  }, [angleKey, rx, ry, zoom])
+  }, [angleKey, rx, virtualAngle, zoom])
 
   const down = (e) => {
     if (showPhoto) return
@@ -72,8 +92,8 @@ export default function ProductStage({ product, finish, angleKey, onAngle }) {
     const dx = e.clientX - last.current.x
     const dy = e.clientY - last.current.y
     last.current = { x: e.clientX, y: e.clientY }
-    ry.set(ry.get() + dx * 0.65)
-    rx.set(Math.max(-45, Math.min(45, rx.get() - dy * 0.38)))
+    virtualAngle.set(virtualAngle.get() + dx * 0.7)
+    rx.set(Math.max(-24, Math.min(24, rx.get() - dy * 0.25)))
     onAngle(null)
   }
 
@@ -88,32 +108,30 @@ export default function ProductStage({ product, finish, angleKey, onAngle }) {
     animate(zoom, 1.03, { duration: 0.35 })
     animate(rx, -8, { duration: 0.45 })
 
-    spin.current = animate(ry, ry.get() + 360, {
-      duration: 6,
-      ease: 'linear',
-      onComplete: () => setSpinning(false),
+    spin.current = animate(virtualAngle, virtualAngle.get() + 360, {
+      duration: 5.5,
+      ease: 'easeInOut',
+      onComplete: () => {
+        setSpinning(false)
+        onAngle('front')
+      },
     })
   }
 
   const adjustZoom = (delta) => {
     spin.current?.stop()
-    setSweepingSafe(false)
+    setSpinning(false)
     onAngle(null)
     const next = Math.max(0.85, Math.min(2.3, Number((zoomLevel + delta).toFixed(2))))
     setZoomLevel(next)
     animate(zoom, next, { type: 'spring', stiffness: 180, damping: 24 })
   }
 
-  const setSweepingSafe = (val) => setSpinning(val)
-
-  // Match core spine tone to selected PVD finish or ceramic
-  const finishSwatch = FINISHES[finish]?.swatch || '#b8b8be'
-
   return (
     <div className="relative flex h-full w-full flex-col overflow-hidden bg-gradient-to-b from-[#F9F9FB] via-[#F2F2F5] to-[#E6E6EB]">
       {/* Architectural Studio Grid */}
       <div
-        className="pointer-events-none absolute inset-0 opacity-[0.32]"
+        className="pointer-events-none absolute inset-0 opacity-[0.3]"
         style={{
           backgroundImage:
             'linear-gradient(to right, rgba(0,0,0,0.04) 1px, transparent 1px), linear-gradient(to bottom, rgba(0,0,0,0.04) 1px, transparent 1px)',
@@ -130,7 +148,9 @@ export default function ProductStage({ product, finish, angleKey, onAngle }) {
               spinning ? 'animate-ping bg-brass' : 'bg-obsidian'
             }`}
           />
-          <span>{showPhoto ? 'Studio Photography' : `360° Turntable · ${String(degDisplay).padStart(3, '0')}°`}</span>
+          <span>
+            {showPhoto ? 'Studio Photography' : `360° Turntable · ${String(degDisplay).padStart(3, '0')}°`}
+          </span>
         </div>
 
         {/* Segmented 3D / Photo Switcher */}
@@ -169,11 +189,18 @@ export default function ProductStage({ product, finish, angleKey, onAngle }) {
           setShowPhoto(false)
           onAngle('front')
         }}
-        style={{ perspective: '1350px', touchAction: 'none' }}
+        style={{ perspective: '1400px', touchAction: 'none' }}
       >
-        {/* Studio Overhead Key Light */}
-        <div
-          className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_38%,rgba(255,255,255,0.98)_0%,rgba(245,245,247,0)_66%)]"
+        {/* Dynamic Overhead Studio Key Light (moves subtly as product rotates) */}
+        <motion.div
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background: useTransform(
+              sheenX,
+              (sx) =>
+                `radial-gradient(circle at ${sx} 36%, rgba(255,255,255,0.98) 0%, rgba(245,245,247,0) 64%)`,
+            ),
+          }}
           aria-hidden="true"
         />
 
@@ -185,7 +212,7 @@ export default function ProductStage({ product, finish, angleKey, onAngle }) {
         >
           <motion.div
             style={{ transform: floorSpin }}
-            className="h-[250px] w-[250px] rounded-full border border-dashed border-black/20 bg-gradient-to-b from-white/75 to-white/25 shadow-[0_24px_48px_rgba(0,0,0,0.16)] sm:h-[310px] sm:w-[310px]"
+            className="h-[250px] w-[250px] rounded-full border border-dashed border-black/20 bg-gradient-to-b from-white/80 to-white/30 shadow-[0_24px_48px_rgba(0,0,0,0.16)] sm:h-[310px] sm:w-[310px]"
           >
             <div className="absolute inset-3 rounded-full border border-black/10" />
             <div className="absolute left-1/2 top-0 h-2.5 w-0.5 -translate-x-1/2 bg-brass" />
@@ -210,34 +237,20 @@ export default function ProductStage({ product, finish, angleKey, onAngle }) {
           <div className="absolute inset-0 grid place-items-center pt-4 sm:pt-2">
             <motion.div
               style={{
+                x: parallaxX,
                 rotateX: rx,
-                rotateY: ry,
+                rotateY: visualRy,
                 scale: zoom,
                 transformStyle: 'preserve-3d',
                 transformOrigin: origin,
               }}
               className="relative aspect-[200/240] h-[min(33vh,320px)] sm:h-[min(43vh,410px)] md:h-[min(60vh,530px)]"
             >
-              {/* Solid Cylindrical Metallic/Ceramic Core Spine (eliminates 90° paper-thin gap) */}
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute left-1/2 top-[12%] bottom-[12%] -translate-x-1/2 rounded-full opacity-90 shadow-inner"
-                style={{
-                  width: `${TOTAL_THICKNESS}px`,
-                  background: finishSwatch,
-                  transform: 'translateX(-50%) rotateY(90deg)',
-                }}
-              />
-
-              {/* 32 High-Density Volumetric Extrusion Layers */}
               {Array.from({ length: LAYERS }).map((_, i) => {
                 const ratio = i / (LAYERS - 1)
-                const z = (ratio - 0.5) * TOTAL_THICKNESS
+                const z = (ratio - 0.5) * TOTAL_DEPTH
                 const isFront = i === LAYERS - 1
-                const isBack = i === 0
-
-                // Realistic studio shading: bright front & rear faces, satin-shaded sides
-                const edgeShade = 0.84 + Math.sin(ratio * Math.PI) * 0.14
+                const edgeShade = 0.85 + ratio * 0.14
 
                 return (
                   <div
@@ -245,10 +258,9 @@ export default function ProductStage({ product, finish, angleKey, onAngle }) {
                     className="absolute inset-0"
                     style={{
                       transform: `translateZ(${z}px)`,
-                      filter:
-                        isFront || isBack
-                          ? 'drop-shadow(0 14px 20px rgba(0,0,0,0.12))'
-                          : `brightness(${edgeShade.toFixed(3)})`,
+                      filter: isFront
+                        ? 'drop-shadow(0 18px 24px rgba(0,0,0,0.14))'
+                        : `brightness(${edgeShade.toFixed(3)})`,
                     }}
                   >
                     <ProductSVG
